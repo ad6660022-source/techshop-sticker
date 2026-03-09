@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Панель управления — Techshop</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="admin">
+        <!-- Header -->
+        <header class="admin__header">
+            <h1 class="admin__title">Панель управления</h1>
+            <a href="/admin/logout" class="admin__logout">Выйти</a>
+        </header>
+
+        <!-- Stats -->
+        <div class="stats">
+            <div class="stat-card">
+                <div class="stat-card__value">{{ total_visits }}</div>
+                <div class="stat-card__label">Посещения</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-card__value">{{ review_clicks }}</div>
+                <div class="stat-card__label">Отзывы</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-card__value">{{ telegram_clicks }}</div>
+                <div class="stat-card__label">Telegram</div>
+            </div>
+        </div>
+
+        <!-- Period filter -->
+        <div class="period-filter">
+            <a href="/admin?period=today" {% if period == 'today' %}class="active"{% endif %}>Сегодня</a>
+            <a href="/admin?period=7" {% if period == '7' %}class="active"{% endif %}>7 дней</a>
+            <a href="/admin?period=30" {% if period == '30' %}class="active"{% endif %}>30 дней</a>
+            <a href="/admin?period=all" {% if period == 'all' %}class="active"{% endif %}>Всё время</a>
+        </div>
+
+        <!-- Chart -->
+        <div class="chart-container">
+            <div class="chart-container__title">Клики по дням</div>
+            <canvas id="clicksChart"></canvas>
+        </div>
+
+        <!-- Settings -->
+        <div class="settings-card">
+            <h2 class="settings-card__title">Настройки кнопок</h2>
+
+            <form method="post" action="/admin/settings">
+                <!-- Review button -->
+                <div class="toggle-row">
+                    <span class="toggle-row__label">Кнопка «Отзыв»</span>
+                    <label class="toggle">
+                        <input type="checkbox" name="review_button_enabled" {% if settings.review_button_enabled %}checked{% endif %}>
+                        <span class="toggle__slider"></span>
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label for="review_button_text">Текст кнопки</label>
+                    <input type="text" id="review_button_text" name="review_button_text" value="{{ settings.review_button_text }}">
+                </div>
+                <div class="form-group">
+                    <label for="review_url">Ссылка на отзыв</label>
+                    <input type="url" id="review_url" name="review_url" value="{{ settings.review_url }}" placeholder="https://g.page/review">
+                </div>
+
+                <hr>
+
+                <!-- Telegram button -->
+                <div class="toggle-row">
+                    <span class="toggle-row__label">Кнопка «Telegram»</span>
+                    <label class="toggle">
+                        <input type="checkbox" name="telegram_button_enabled" {% if settings.telegram_button_enabled %}checked{% endif %}>
+                        <span class="toggle__slider"></span>
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label for="telegram_button_text">Текст кнопки</label>
+                    <input type="text" id="telegram_button_text" name="telegram_button_text" value="{{ settings.telegram_button_text }}">
+                </div>
+                <div class="form-group">
+                    <label for="telegram_url">Ссылка на Telegram</label>
+                    <input type="url" id="telegram_url" name="telegram_url" value="{{ settings.telegram_url }}" placeholder="https://t.me/username">
+                </div>
+
+                <button type="submit" class="btn btn--submit">Сохранить</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Chart script (pure Canvas API) -->
+    <script>
+    (function() {
+        const raw = {{ chart_data | tojson }};
+        const labels = Object.keys(raw).sort();
+        const reviewData = labels.map(d => (raw[d] && raw[d].review) || 0);
+        const telegramData = labels.map(d => (raw[d] && raw[d].telegram) || 0);
+
+        const canvas = document.getElementById('clicksChart');
+        const ctx = canvas.getContext('2d');
+
+        // HiDPI
+        const dpr = window.devicePixelRatio || 1;
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = rect.width * dpr;
+        canvas.height = rect.height * dpr;
+        ctx.scale(dpr, dpr);
+
+        const W = rect.width;
+        const H = rect.height;
+        const PAD_LEFT = 36;
+        const PAD_BOTTOM = 32;
+        const PAD_TOP = 12;
+        const PAD_RIGHT = 12;
+
+        if (labels.length === 0) {
+            ctx.fillStyle = '#86868B';
+            ctx.font = '500 14px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('Нет данных за выбранный период', W / 2, H / 2);
+            return;
+        }
+
+        const allValues = reviewData.concat(telegramData);
+        const maxVal = Math.max(...allValues, 1);
+        const chartW = W - PAD_LEFT - PAD_RIGHT;
+        const chartH = H - PAD_TOP - PAD_BOTTOM;
+        const barGroupW = chartW / labels.length;
+        const barW = Math.min(barGroupW * 0.35, 24);
+
+        // Y-axis labels
+        ctx.fillStyle = '#86868B';
+        ctx.font = '500 11px Inter, sans-serif';
+        ctx.textAlign = 'right';
+        const ySteps = 4;
+        for (let i = 0; i <= ySteps; i++) {
+            const val = Math.round((maxVal / ySteps) * i);
+            const y = PAD_TOP + chartH - (chartH * i / ySteps);
+            ctx.fillText(val, PAD_LEFT - 8, y + 4);
+            // Grid line
+            ctx.strokeStyle = '#F0F0F0';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(PAD_LEFT, y);
+            ctx.lineTo(W - PAD_RIGHT, y);
+            ctx.stroke();
+        }
+
+        // Bars
+        labels.forEach((label, i) => {
+            const x = PAD_LEFT + i * barGroupW + barGroupW / 2;
+
+            // Review bar (dark)
+            const rH = (reviewData[i] / maxVal) * chartH;
+            ctx.fillStyle = '#1D1D1F';
+            roundedRect(ctx, x - barW - 1, PAD_TOP + chartH - rH, barW, rH, 4);
+            ctx.fill();
+
+            // Telegram bar (accent blue)
+            const tH = (telegramData[i] / maxVal) * chartH;
+            ctx.fillStyle = '#007AFF';
+            roundedRect(ctx, x + 1, PAD_TOP + chartH - tH, barW, tH, 4);
+            ctx.fill();
+
+            // X label
+            ctx.fillStyle = '#86868B';
+            ctx.font = '500 10px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            const shortLabel = label.slice(5); // MM-DD
+            ctx.fillText(shortLabel, x, H - 10);
+        });
+
+        // Legend
+        ctx.fillStyle = '#1D1D1F';
+        ctx.fillRect(W - 160, 6, 10, 10);
+        ctx.fillStyle = '#86868B';
+        ctx.font = '500 11px Inter, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('Отзыв', W - 146, 15);
+
+        ctx.fillStyle = '#007AFF';
+        ctx.fillRect(W - 90, 6, 10, 10);
+        ctx.fillStyle = '#86868B';
+        ctx.fillText('Telegram', W - 76, 15);
+
+        function roundedRect(c, x, y, w, h, r) {
+            if (h < r * 2) r = h / 2;
+            if (w < r * 2) r = w / 2;
+            if (h <= 0 || w <= 0) return;
+            c.beginPath();
+            c.moveTo(x + r, y);
+            c.arcTo(x + w, y, x + w, y + h, r);
+            c.arcTo(x + w, y + h, x, y + h, 0);
+            c.arcTo(x, y + h, x, y, 0);
+            c.arcTo(x, y, x + w, y, r);
+            c.closePath();
+        }
+    })();
+    </script>
+</body>
+</html>
